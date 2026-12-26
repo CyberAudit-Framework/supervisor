@@ -1,0 +1,10 @@
+# Supervision core needs only PyYAML + the stdlib (asyncio, sqlite3).
+PyYAML>=6.0
+
+# Optional: push-style receive via a live Nostr WS subscription instead of
+# polling the buzz CLI. Uncomment to use a nostr-sdk subscription in the adapter.
+# nostr-sdk>=0.45,<0.46
+
+# Dev / tests
+pytest>=8.0
+pytest-asyncio>=0.23

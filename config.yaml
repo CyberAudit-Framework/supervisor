@@ -1,0 +1,89 @@
+# ================================================================
+#  Failover Supervisor — configuration
+#  Add/remove a ROLE or a BACKUP by editing YAML only. Zero code change.
+# ================================================================
+
+supervisor:
+  # The supervisor's OWN Buzz identity (a Nostr keypair). Read the nsec from the
+  # environment variable named here — never put the secret in this file.
+  buzz_private_key_env: "SUP_NSEC"
+  relay_url: "ws://IP:3000"
+  channel_uuid: "channel_uuid" # from `buzz channels list`
+  buzz_bin: "buzz" # path to the buzz CLI
+  poll_interval_seconds: 5 # receive poll cadence
+  # FAST detection: folder where buzz-acp writes each agent's local log. The
+  # supervisor must run on the SAME PC as the agent it watches to read this.
+  # %APPDATA% expands per-user, so this line is portable across the team's PCs.
+  logs_dir: "%APPDATA%/xyz.block.buzz.app/agents/logs" # choose the right path for logs
+
+# ----------------------------------------------------------------
+#  LOCAL log detection (the ~1 s path). Reacts to the harness's own failed-turn
+#  verdict:  event `agent_returned` + field  outcome="error" .
+#  Decision = that stable pair (provider-independent). The error= text only LABELS
+#  the cause below. Terminal causes fire on the 1st hit; others need debounce_count.
+# ----------------------------------------------------------------
+local_detection:
+  enabled: true
+  poll_interval_seconds: 1 # how often the log tailer checks for new lines
+  terminal_causes: ["quota_exceeded", "execution_failure"] # switch on 1st occurrence
+  debounce_count: 3 # non-terminal causes: hits needed to switch
+  debounce_window_seconds: 30 # ...within this window
+
+# error= text  ->  FailureKind (label + terminal/debounce decision). Specific first,
+# generic last. Add a provider's wording here (YAML only) — never edit Python.
+cause_patterns:
+  quota_exceeded: "insufficient\\s+credit|insufficient_quota|usage\\s+limit|quota|rate.?limit|429|402|payment\\s+required|balance"
+  execution_failure: "authentication failed|please re-authenticate|unauthorized|401"
+  timeout: "exceeded the maximum duration|timed out|timeout"
+  api_error: "code -32603|internal error|model not found|provider"
+
+# ----------------------------------------------------------------
+#  ROLES = parallel pentest roles (collaboration). Each role has its own
+#  ordered backup chain: priority 1 = primary, 2 = first backup, 3 = ...
+#  Failover happens INSIDE a role; other roles keep running.
+# ----------------------------------------------------------------
+roles:
+  # One role, two agents: pentester23 is the titleholder; pentester1 is its backup.
+  # If pentester23 hits its quota, pentester1 takes over its task (shared Kali workspace).
+  # NOTE: buzz_pubkey MUST be 64-hex (the log files are named by this hex, and the
+  # relay signs events with it). Convert an npub to hex before pasting it here.
+  - id: pentest
+    description: "Pentest (titulaire pentester23, backup pentester1)"
+    agents:
+      - id: pentester23
+        buzz_name: "@pentester23"
+        buzz_pubkey: "public-key"
+        priority: 1 # titleholder
+        enabled: true
+      - id: Privesc
+        buzz_name: "@Privesc"
+        buzz_pubkey: "public-key"
+        priority: 2 # backup
+        enabled: true
+
+fallback:
+  strategy: sequential # within each role, by priority
+  execution:
+    # Silence-based failover is OFF: the local log watcher detects real failures,
+    # so a busy-but-quiet agent is NEVER demoted for not replying. Set true to
+    # re-enable the old heartbeat probe (asks "reply in N s or you lose the task").
+    silence_failover: false
+    lease_timeout_seconds: 300 # (only used if silence_failover: true)
+    verify_grace_seconds: 60 # (only used if silence_failover: true)
+
+shared_workspace:
+  path: "/home/kali/audit/current"
+  ssh_host: "kali"
+
+storage:
+  db_path: "supervisor.db"
+
+# Harness failure-notice patterns (regex, case-insensitive). The buzz-acp harness
+# posts these from an agent's pubkey when its LLM hits a limit / errors out.
+# Override here if your harness wording differs.
+failure_patterns:
+  notice_signature: "^\\W*I couldn't process the last request" # required to count as a notice
+  quota_exceeded: "usage limit|hit your limit|rate.?limit|quota|429"
+  api_error: "couldn't process the last request after multiple retries"
+  execution_failure: "authentication failed|please re-authenticate"
+  timeout: "exceeded the maximum duration"
